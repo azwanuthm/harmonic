@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Acoustic Tachometer | Makmal FFT</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+    canvas {
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans selection:bg-cyan-500/30">
+
+  <div class="max-w-2xl mx-auto p-4 sm:p-6 space-y-4">
+    
+    <!-- Header -->
+    <header class="flex items-center justify-between border-b border-slate-800 pb-3">
+      <div>
+        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-cyan-400">Acoustic Tachometer</h1>
+        <p class="text-xs text-slate-400">Pengukuran RPM berasaskan Blade Passing Frequency (FFT)</p>
+      </div>
+      <span id="statusBadge" class="px-2.5 py-1 text-xs font-medium rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+        Sedia
+      </span>
+    </header>
+
+    <!-- Amaran Ralat (Tersembunyi secara lalai) -->
+    <div id="errorBox" class="hidden p-3 rounded-lg bg-red-950/60 border border-red-800 text-red-200 text-xs leading-relaxed"></div>
+
+    <!-- Paparan Utama RPM & Frekuensi -->
+    <section class="grid grid-cols-2 gap-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+        <span class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Anggaran RPM</span>
+        <div class="mt-1 flex items-baseline gap-1.5">
+          <span id="rpmValue" class="text-4xl sm:text-5xl font-extrabold text-emerald-400 tabular-nums">0</span>
+          <span class="text-xs text-slate-400 font-medium">RPM</span>
+        </div>
+        <span id="formulaHint" class="text-[11px] text-slate-500 mt-2">RPM = (f × 60) / 5</span>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+        <span class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Frekuensi (BPF)</span>
+        <div class="mt-1 flex items-baseline gap-1.5">
+          <span id="freqValue" class="text-3xl sm:text-4xl font-bold text-cyan-400 tabular-nums">0.0</span>
+          <span class="text-xs text-slate-400 font-medium">Hz</span>
+        </div>
+        <span id="modeHint" class="text-[11px] text-amber-400/90 mt-2">Mod: Auto Puncak</span>
+      </div>
+    </section>
+
+    <!-- Kanvas Graf FFT -->
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
+      <div class="flex items-center justify-between text-xs text-slate-400">
+        <span>Spektrum Frekuensi (Sentuh graf untuk mod manual)</span>
+        <span id="resInfo" class="text-[11px] text-slate-500">Δf: -- Hz</span>
+      </div>
+      
+      <div class="relative w-full h-56 sm:h-64 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden">
+        <canvas id="fftCanvas" class="w-full h-full block cursor-crosshair"></canvas>
+      </div>
+
+      <div class="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+        <div class="flex items-center gap-3">
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span> Asas (f₁)</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-amber-400 inline-block"></span> Harmonik (2f, 3f)</span>
+        </div>
+        <button id="btnAutoMode" class="hidden text-cyan-400 hover:text-cyan-300 font-medium underline">
+          Kembali ke Auto
+        </button>
+      </div>
+    </section>
+
+    <!-- Butang Kawalan Utama -->
+    <section class="grid grid-cols-3 gap-2">
+      <button id="btnToggle" class="col-span-2 py-3 px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 active:scale-[0.99] text-slate-950 font-bold text-sm transition shadow-lg shadow-cyan-500/10">
+        Mula Mikrofon
+      </button>
+      <button id="btnFreeze" disabled class="py-3 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-semibold text-sm border border-slate-700 transition">
+        Bekukan
+      </button>
+    </section>
+
+    <!-- Tetapan Parameter Kejuruteraan -->
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+      <!-- Bilangan Bilah -->
+      <div class="flex items-center justify-between">
+        <div>
+          <label for="bladeCount" class="text-sm font-semibold text-slate-200 block">Bilangan Bilah (N)</label>
+          <span class="text-xs text-slate-400">Kipas, bilah dron, atau kutub motor</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btnBladeMinus" class="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-lg font-bold">-</button>
+          <input id="bladeCount" type="number" min="1" max="50" value="5" class="w-14 h-9 text-center bg-slate-950 border border-slate-700 rounded-lg font-bold text-cyan-400 focus:outline-none focus:border-cyan-500" />
+          <button id="btnBladePlus" class="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-lg font-bold">+</button>
+        </div>
+      </div>
+
+      <hr class="border-slate-800" />
+
+      <!-- Penapis Julat Frekuensi -->
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="minFreq" class="text-xs font-medium text-slate-400 block mb-1">Frekuensi Min (Hz)</label>
+          <input id="minFreq" type="number" min="10" max="1000" value="30" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:border-cyan-500" />
+        </div>
+        <div>
+          <label for="maxFreq" class="text-xs font-medium text-slate-400 block mb-1">Frekuensi Maks (Hz)</label>
+          <input id="maxFreq" type="number" min="100" max="4000" value="500" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:border-cyan-500" />
+        </div>
+      </div>
+
+      <!-- Eksport Data -->
+      <div class="pt-1 flex items-center justify-between gap-2">
+        <span class="text-xs text-slate-400">Muat turun data spektrum semasa untuk analisis Excel.</span>
+        <button id="btnExport" disabled class="shrink-0 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-emerald-400 border border-slate-700 transition">
+          Eksport CSV
+        </button>
+      </div>
+    </section>
+
+    <!-- Nota Ringkas Pelajar -->
+    <footer class="text-[11px] text-slate-500 leading-relaxed px-1">
+      <strong class="text-slate-400">Tip Makmal:</strong> Halakan mikrofon 10–20 cm dari sumber bunyi (elakkan angin terus menghentam mikrofon). Jika bacaan RPM melompat 2× lebih tinggi, sentuh puncak pertama di sebelah kiri graf dan pastikan garisan harmonik <span class="text-amber-400">2f</span> sejajar dengan puncak kedua.
+    </footer>
+  </div>
+
+  <script>
+    // Elemen DOM
+    const canvas = document.getElementById('fftCanvas');
+    const ctx = canvas.getContext('2d');
+    const btnToggle = document.getElementById('btnToggle');
+    const btnFreeze = document.getElementById('btnFreeze');
+    const btnExport = document.getElementById('btnExport');
+    const btnAutoMode = document.getElementById('btnAutoMode');
+    const statusBadge = document.getElementById('statusBadge');
+    const errorBox = document.getElementById('errorBox');
+
+    const rpmValue = document.getElementById('rpmValue');
+    const freqValue = document.getElementById('freqValue');
+    const formulaHint = document.getElementById('formulaHint');
+    const modeHint = document.getElementById('modeHint');
+    const resInfo = document.getElementById('resInfo');
+
+    const bladeInput = document.getElementById('bladeCount');
+    const minFreqInput = document.getElementById('minFreq');
+    const maxFreqInput = document.getElementById('maxFreq');
+
+    // Pemboleh ubah Audio & State
+    let audioCtx = null;
+    let analyser = null;
+    let mediaStream = null;
+    let dataArray = null;
+    let animationId = null;
+
+    let isRunning = false;
+    let isFrozen = false;
+    let isManualMode = false;
+    let manualFreq = 0;
+    let currentPeakFreq = 0;
+    let sampleRate = 48000;
+    const FFT_SIZE = 16384; // Resolusi tinggi (~2.9 Hz per bin)
+
+    // Laras saiz kanvas ikut DPI skrin
+    function resizeCanvas() {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (dataArray) drawSpectrum();
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.classList.remove('hidden');
+    }
+    function hideError() {
+      errorBox.classList.add('hidden');
+    }
+
+    function updateFormulaText() {
+      const n = Math.max(1, parseInt(bladeInput.value) || 1);
+      formulaHint.textContent = `RPM = (f × 60) / ${n}`;
+      updateReadout(currentPeakFreq);
+    }
+
+    function updateReadout(freq) {
+      const n = Math.max(1, parseInt(bladeInput.value) || 1);
+      const rpm = freq > 0 ? (freq * 60) / n : 0;
+      freqValue.textContent = freq.toFixed(1);
+      rpmValue.textContent = Math.round(rpm).toLocaleString();
+    }
+
+    // Mula / Henti Mikrofon
+    async function toggleAudio() {
+      if (isRunning) {
+        stopAudio();
+      } else {
+        await startAudio();
+      }
+    }
+
+    async function startAudio() {
+      hideError();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showError('Pelayar tidak menyokong akses mikrofon atau halaman tidak dibuka melalui HTTPS.');
+        return;
+      }
+
+      try {
+        // Matikan penapis suara supaya bunyi kipas/motor tidak dibuang
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+        sampleRate = audioCtx.sampleRate;
+
+        const source = audioCtx.createMediaStreamSource(mediaStream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = FFT_SIZE;
+        analyser.smoothingTimeConstant = 0.75;
+
+        source.connect(analyser);
+        dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+        const binWidth = sampleRate / FFT_SIZE;
+        resInfo.textContent = `Δf: ${binWidth.toFixed(2)} Hz`;
+
+        isRunning = true;
+        isFrozen = false;
+        btnToggle.textContent = 'Henti Mikrofon';
+        btnToggle.classList.replace('bg-cyan-500', 'bg-rose-500');
+        btnToggle.classList.replace('hover:bg-cyan-400', 'hover:bg-rose-400');
+        btnFreeze.disabled = false;
+        btnFreeze.textContent = 'Bekukan';
+        btnExport.disabled = false;
+
+        statusBadge.textContent = 'Aktif';
+        statusBadge.className = 'px-2.5 py-1 text-xs font-medium rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800';
+
+        loop();
+      } catch (err) {
+        showError('Gagal mengakses mikrofon. Pastikan anda memberi kebenaran mikrofon dan membuka pautan di Chrome/Safari (bukan dalam aplikasi WhatsApp/Telegram).');
+        console.error(err);
+      }
+    }
+
+    function stopAudio() {
+      isRunning = false;
+      isFrozen = false;
+      if (animationId) cancelAnimationFrame(animationId);
+      if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+      if (audioCtx) audioCtx.close();
+
+      btnToggle.textContent = 'Mula Mikrofon';
+      btnToggle.classList.replace('bg-rose-500', 'bg-cyan-500');
+      btnToggle.classList.replace('hover:bg-rose-400', 'hover:bg-cyan-400');
+      btnFreeze.disabled = true;
+      btnFreeze.textContent = 'Bekukan';
+
+      statusBadge.textContent = 'Dihentikan';
+      statusBadge.className = 'px-2.5 py-1 text-xs font-medium rounded-full bg-slate-800 text-slate-400 border border-slate-700';
+    }
+
+    function loop() {
+      if (!isRunning) return;
+      if (!isFrozen) {
+        analyser.getByteFrequencyData(dataArray);
+      }
+      processAndDraw();
+      animationId = requestAnimationFrame(loop);
+    }
+
+    function processAndDraw() {
+      const minF = Math.max(10, parseFloat(minFreqInput.value) || 30);
+      const maxF = Math.max(minF + 50, parseFloat(maxFreqInput.value) || 500);
+      const binWidth = sampleRate / FFT_SIZE;
+
+      if (!isManualMode) {
+        const startBin = Math.max(1, Math.floor(minF / binWidth));
+        const endBin = Math.min(dataArray.length - 2, Math.ceil(maxF / binWidth));
+
+        let maxVal = -1;
+        let maxIdx = startBin;
+
+        for (let i = startBin; i <= endBin; i++) {
+          if (dataArray[i] > maxVal) {
+            maxVal = dataArray[i];
+            maxIdx = i;
+          }
+        }
+
+        // Interpolasi parabolik untuk ketepatan sub-Hz
+        if (maxVal > 15) {
+          const y1 = dataArray[maxIdx - 1];
+          const y2 = dataArray[maxIdx];
+          const y3 = dataArray[maxIdx + 1];
+          const denom = (y1 - 2 * y2 + y3);
+          const delta = denom !== 0 ? 0.5 * (y1 - y3) / denom : 0;
+          currentPeakFreq = (maxIdx + delta) * binWidth;
+        } else {
+          currentPeakFreq = 0;
+        }
+      } else {
+        currentPeakFreq = manualFreq;
+      }
+
+      updateReadout(currentPeakFreq);
+      drawSpectrum(minF, maxF, binWidth);
+    }
+
+    function drawSpectrum(minF = 30, maxF = 500, binWidth = sampleRate / FFT_SIZE) {
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      const padBottom = 22;
+      const plotH = height - padBottom;
+
+      ctx.clearRect(0, 0, width, height);
+
+      // Grid latar
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 1; i <= 4; i++) {
+        const y = (plotH / 4) * i;
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+      }
+      ctx.stroke();
+
+      // Label paksi X (Frekuensi)
+      ctx.fillStyle = '#64748b';
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'center';
+      const steps = 5;
+      for (let i = 0; i <= steps; i++) {
+        const f = minF + ((maxF - minF) / steps) * i;
+        const x = (width / steps) * i;
+        const clampedX = Math.min(Math.max(x, 18), width - 18);
+        ctx.fillText(`${Math.round(f)}Hz`, clampedX, height - 6);
+      }
+
+      if (!dataArray) return;
+
+      // Lukis lengkung spektrum FFT
+      const startBin = Math.floor(minF / binWidth);
+      const endBin = Math.min(dataArray.length - 1, Math.ceil(maxF / binWidth));
+
+      ctx.beginPath();
+      ctx.moveTo(0, plotH);
+
+      for (let i = startBin; i <= endBin; i++) {
+        const freq = i * binWidth;
+        const x = ((freq - minF) / (maxF - minF)) * width;
+        const normVal = dataArray[i] / 255;
+        const y = plotH - normVal * (plotH - 12);
+        ctx.lineTo(x, y);
+      }
+
+      ctx.lineTo(width, plotH);
+      ctx.closePath();
+
+      const grad = ctx.createLinearGradient(0, 0, 0, plotH);
+      grad.addColorStop(0, 'rgba(34, 211, 238, 0.45)');
+      grad.addColorStop(1, 'rgba(34, 211, 238, 0.02)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Lukis penanda frekuensi asas (f1) dan harmonik (2f, 3f)
+      if (currentPeakFreq >= minF && currentPeakFreq <= maxF) {
+        const x1 = ((currentPeakFreq - minF) / (maxF - minF)) * width;
+
+        // Garisan asas (hijau)
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x1, 0);
+        ctx.lineTo(x1, plotH);
+        ctx.stroke();
+
+        // Label f1
+        ctx.fillStyle = '#34d399';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = x1 > width - 60 ? 'right' : 'left';
+        ctx.fillText(`f₁: ${currentPeakFreq.toFixed(1)} Hz`, x1 + (x1 > width - 60 ? -6 : 6), 14);
+
+        // Garisan harmonik 2f dan 3f (kuning putus-putus)
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.7)';
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+        ctx.lineWidth = 1.2;
+        ctx.font = '10px sans-serif';
+
+        [2, 3].forEach(mult => {
+          const fh = currentPeakFreq * mult;
+          if (fh <= maxF) {
+            const xh = ((fh - minF) / (maxF - minF)) * width;
+            ctx.beginPath();
+            ctx.moveTo(xh, 0);
+            ctx.lineTo(xh, plotH);
+            ctx.stroke();
+            ctx.textAlign = 'left';
+            ctx.fillText(`${mult}f`, xh + 4, 26);
+          }
+        });
+        ctx.restore();
+      }
+    }
+
+    // Interaksi Sentuh / Klik pada Kanvas untuk Mod Manual
+    function handlePointer(e) {
+      if (!dataArray) return;
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const ratio = Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1);
+
+      const minF = Math.max(10, parseFloat(minFreqInput.value) || 30);
+      const maxF = Math.max(minF + 50, parseFloat(maxFreqInput.value) || 500);
+
+      isManualMode = true;
+      manualFreq = minF + ratio * (maxF - minF);
+      modeHint.textContent = 'Mod: Manual (Kursor)';
+      btnAutoMode.classList.remove('hidden');
+
+      processAndDraw();
+    }
+
+    let isDragging = false;
+    canvas.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      handlePointer(e);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (isDragging) handlePointer(e);
+    });
+    window.addEventListener('pointerup', () => { isDragging = false; });
+
+    // Kembali ke Mod Auto
+    btnAutoMode.addEventListener('click', () => {
+      isManualMode = false;
+      modeHint.textContent = 'Mod: Auto Puncak';
+      btnAutoMode.classList.add('hidden');
+      if (dataArray) processAndDraw();
+    });
+
+    // Butang Bekukan Graf
+    btnFreeze.addEventListener('click', () => {
+      isFrozen = !isFrozen;
+      btnFreeze.textContent = isFrozen ? 'Sambung' : 'Bekukan';
+      statusBadge.textContent = isFrozen ? 'Dibekukan' : 'Aktif';
+      statusBadge.className = isFrozen
+        ? 'px-2.5 py-1 text-xs font-medium rounded-full bg-amber-950 text-amber-400 border border-amber-800'
+        : 'px-2.5 py-1 text-xs font-medium rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800';
+    });
+
+    // Kawalan Bilangan Bilah
+    document.getElementById('btnBladeMinus').addEventListener('click', () => {
+      bladeInput.value = Math.max(1, (parseInt(bladeInput.value) || 1) - 1);
+      updateFormulaText();
+    });
+    document.getElementById('btnBladePlus').addEventListener('click', () => {
+      bladeInput.value = Math.min(50, (parseInt(bladeInput.value) || 1) + 1);
+      updateFormulaText();
+    });
+    bladeInput.addEventListener('input', updateFormulaText);
+    minFreqInput.addEventListener('change', () => { if (dataArray) processAndDraw(); });
+    maxFreqInput.addEventListener('change', () => { if (dataArray) processAndDraw(); });
+
+    // Eksport CSV
+    btnExport.addEventListener('click', () => {
+      if (!dataArray) return;
+      const minF = Math.max(10, parseFloat(minFreqInput.value) || 30);
+      const maxF = Math.max(minF + 50, parseFloat(maxFreqInput.value) || 500);
+      const binWidth = sampleRate / FFT_SIZE;
+
+      const startBin = Math.floor(minF / binWidth);
+      const endBin = Math.min(dataArray.length - 1, Math.ceil(maxF / binWidth));
+
+      let csv = 'Frekuensi_Hz,Amplitud_0_255\n';
+      for (let i = startBin; i <= endBin; i++) {
+        csv += `${(i * binWidth).toFixed(2)},${dataArray[i]}\n`;
+      }
+
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `spektrum_fft_${Math.round(currentPeakFreq)}Hz.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    btnToggle.addEventListener('click', toggleAudio);
+  </script>
+</body>
+</html>
